@@ -20,7 +20,8 @@ recovery and race paths deterministically, without forging state or hammering on
 the host constructs the [Seamster] enabled:
 
   - Fault injection makes a site MISBEHAVE: a test arms a named fault, the host consults it at the exact point it
-    affects, and simulates an error, drop, or stale write that is otherwise hard to trigger on demand.
+    affects, and simulates an error, drop, or stale write that is otherwise hard to trigger on demand. A test
+    counts how many times the fault tripped ([Seamster.Trips]) to confirm the path it set out to test ran.
   - Execution checkpoints make a site OBSERVABLE and PAUSABLE: a test rendezvouses with the host's progress
     ([Seamster.Waiter] / [Seamster.Wait] / [Seamster.WaitTimeout]), freezes the host at an exact point
     ([Seamster.Break] / [Seamster.Resume]), or counts arrivals ([Seamster.Visits]).
@@ -44,7 +45,7 @@ cannot drift apart:
 
 Production inertness is by construction: every consult short-circuits on the enabled bool the host passes to [New]
 (typically testing.Testing()), so a disabled Seamster pays a single lock-free bool read per site and no seam can
-ever fire. What the host must watch is the step BEFORE the gate, which is the caller's own work: a constant name
+ever take effect. What the host must watch is the step BEFORE the gate, which is the caller's own work: a constant name
 costs nothing, but a name assembled at the call site is assembled on every pass whether or not the seams are
 live, as is the value handed to [Seamster.Variable]. Wrap those sites in an [Seamster.Enabled] check.
 
@@ -68,9 +69,13 @@ type Seamster struct {
 	// hold. Splitting it per map would tear that.
 	mu sync.Mutex
 
-	// Every map below is keyed by the seam's name. faults holds an armed fault's REMAINING fire count, decremented
+	// Every map below is keyed by the seam's name. faults holds an armed fault's REMAINING trip count, decremented
 	// by each consult; an exhausted key is deleted rather than left at zero, so presence means armed.
 	faults map[string]int
+
+	// trips counts the consults that returned true. It is kept out of faults because it must outlive the deletes
+	// there - monotonic, like visits. See CLAUDE.md.
+	trips map[string]int
 
 	// waitFors holds tests blocked in Wait(name), woken by the host's next Checkpoint(name).
 	waitFors map[string][]chan struct{}

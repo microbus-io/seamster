@@ -39,7 +39,7 @@ func TestSeamster_DisabledIsInert(t *testing.T) {
 	s.Inject("boom")
 	s.InjectN("boom", 5)
 	if s.IsFault("boom") {
-		t.Fatal("disabled Seamster fired a fault")
+		t.Fatal("disabled Seamster tripped a fault")
 	}
 	if s.Enabled() {
 		t.Fatal("Enabled reported true for a disabled Seamster")
@@ -58,35 +58,89 @@ func TestSeamster_DisabledIsInert(t *testing.T) {
 	}
 }
 
-func TestSeamster_FaultFiresOnce(t *testing.T) {
+func TestSeamster_FaultTripsOnce(t *testing.T) {
 	s := New(true)
 	s.Inject("boom")
 	if !s.IsFault("boom") {
-		t.Fatal("armed fault did not fire")
+		t.Fatal("armed fault did not trip")
 	}
 	if s.IsFault("boom") {
-		t.Fatal("one-shot fault fired twice")
+		t.Fatal("one-shot fault tripped twice")
 	}
 }
 
 func TestSeamster_FaultCountAndClear(t *testing.T) {
 	s := New(true)
 	s.InjectN("boom", 3)
-	fires := 0
+	trips := 0
 	for s.IsFault("boom") {
-		fires++
-		if fires > 10 {
-			t.Fatal("fault never stopped firing")
+		trips++
+		if trips > 10 {
+			t.Fatal("fault never stopped tripping")
 		}
 	}
-	if fires != 3 {
-		t.Fatalf("expected 3 fires, got %d", fires)
+	if trips != 3 {
+		t.Fatalf("expected 3 trips, got %d", trips)
 	}
 
 	s.InjectN("boom", 5)
 	s.Withdraw("boom")
 	if s.IsFault("boom") {
-		t.Fatal("cleared fault still fired")
+		t.Fatal("cleared fault still tripped")
+	}
+}
+
+func TestSeamster_TripsCountsFaultTrips(t *testing.T) {
+	s := New(true)
+
+	// Neither consulting an unarmed fault nor arming one is a trip.
+	if s.IsFault("boom") {
+		t.Fatal("unarmed fault tripped")
+	}
+	s.InjectN("boom", 3)
+	if got := s.Trips("boom"); got != 0 {
+		t.Fatalf("expected 0 trips before any consult of the armed fault, got %d", got)
+	}
+
+	for i := 1; i <= 3; i++ {
+		if !s.IsFault("boom") {
+			t.Fatalf("armed fault did not trip on consult %d", i)
+		}
+		if got := s.Trips("boom"); got != i {
+			t.Fatalf("after %d trips expected %d, got %d", i, i, got)
+		}
+	}
+
+	// Running out of trips does not reset the count, and the consult that finds the fault exhausted adds nothing.
+	if s.IsFault("boom") {
+		t.Fatal("exhausted fault still tripped")
+	}
+	if got := s.Trips("boom"); got != 3 {
+		t.Fatalf("exhaustion should leave the count at 3, got %d", got)
+	}
+
+	// Nor does Withdraw.
+	s.InjectN("boom", 5)
+	s.IsFault("boom")
+	s.Withdraw("boom")
+	if got := s.Trips("boom"); got != 4 {
+		t.Fatalf("Withdraw should leave the count at 4, got %d", got)
+	}
+
+	// Distinct names count independently, and a trip fires no checkpoint under the same name.
+	if got := s.Trips("other"); got != 0 {
+		t.Fatalf("unrelated fault should have 0 trips, got %d", got)
+	}
+	if got := s.Visits("boom"); got != 0 {
+		t.Fatalf("a trip should not count as a checkpoint visit, got %d", got)
+	}
+
+	// Disabled Seamster counts nothing.
+	d := New(false)
+	d.Inject("boom")
+	d.IsFault("boom")
+	if got := d.Trips("boom"); got != 0 {
+		t.Fatalf("disabled Seamster should report 0 trips, got %d", got)
 	}
 }
 
@@ -94,10 +148,10 @@ func TestSeamster_NamesTargetingDifferentEntitiesAreIndependent(t *testing.T) {
 	s := New(true)
 	s.Inject(taskFault("Charge"))
 	if s.IsFault(taskFault("Refund")) {
-		t.Fatal("a fault named for Charge fired for Refund")
+		t.Fatal("a fault named for Charge tripped for Refund")
 	}
 	if !s.IsFault(taskFault("Charge")) {
-		t.Fatal("a fault named for Charge did not fire for Charge")
+		t.Fatal("a fault named for Charge did not trip for Charge")
 	}
 	// The helper only builds a string, so a site spelling that string literally finds the same fault.
 	s.Inject(taskFault("Charge"))
@@ -493,9 +547,10 @@ func TestSeamster_ConcurrentArmAndConsult(t *testing.T) {
 	s := New(true)
 	var wg sync.WaitGroup
 	for range 50 {
-		wg.Add(2)
+		wg.Add(3)
 		go func() { defer wg.Done(); s.Inject("boom") }()
 		go func() { defer wg.Done(); s.IsFault("boom") }()
+		go func() { defer wg.Done(); s.Trips("boom") }()
 	}
 	wg.Wait()
 }

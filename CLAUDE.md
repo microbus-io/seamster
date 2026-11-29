@@ -133,6 +133,27 @@ is why its godoc mandates the guard unconditionally.
 The `Enabled()` guard is the only thing that reaches zero on a hot assembled site. Do not quietly drop it to
 tidy a call up.
 
+## A fault counts its trips, not its consults
+
+`Trips` counts the consults that returned true, never every consult. Trips accrue only under names the test
+armed, so the map is bounded by the test's own choices; consults accrue under every name the host builds, armed
+or not — `taskFault(id)` across a soak test is a key per task. And "was this site reached at all" is already a
+checkpoint's question; a consult count would answer it a second way.
+
+The count lives in its own `trips` map, not beside the remaining count in `faults`. `faults` deletes a key on
+exhaustion and on `Withdraw` so that presence means armed, and the trip count must survive both — monotonic for
+the Seamster's lifetime, like `Visits`. `TestSeamster_TripsCountsFaultTrips` pins both survivals.
+
+A trip fires no checkpoint. Wiring one in would make a `Waiter` on the fault's name work for free, at the price
+the variable seam declines for the same reason: a trip would halt at a breakpoint armed on the same name and
+land in its `Visits`. The same test pins that `Visits` stays zero. A test waiting on an asynchronous trip plants
+a `Checkpoint` in the fault branch.
+
+**Faults trip; checkpoints fire.** Keep the verbs apart in all prose, and do not describe a fault as firing.
+"Fire" is the checkpoint's verb throughout — a checkpoint fires, a waiter is woken by the fire — so a fault
+count spelled with it, `Fires` or `Fired`, reads as a checkpoint count. Do not rename `Trips` to `Faults`
+either: a fault has two counts, the trips still armed and the trips that happened, and `Faults` names neither.
+
 ## A variable overwrites, and holds no history
 
 `Variable` replaces the value under its key; there is no accumulating form, and adding one is the obvious wrong
@@ -152,7 +173,7 @@ merely asserted here.
 
 `Variable` deliberately does **not** fire a checkpoint, and `Capture` never blocks. Fusing them would look
 economical — one namespace, `Visits` and `Waiter` working on variables for free — and it costs more than it
-saves: a recording would trip a breakpoint armed on the same name, `Visits` would count recordings alongside
+saves: a recording would halt at a breakpoint armed on the same name, `Visits` would count recordings alongside
 genuine checkpoint arrivals, and `Variable` would need a `ctx` at every call site to honor a freeze it has no
 business honoring.
 
